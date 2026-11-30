@@ -1,0 +1,38 @@
+{
+  // Cloudflare Worker + static files. Deploy: `npx wrangler deploy`
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "nisso",
+  "main": "src/worker.js",
+  "workers_dev": true,
+  "preview_urls": false,
+  // the site's own domain (bought in this Cloudflare account)
+  "routes": [
+    { "pattern": "nissodental.school", "custom_domain": true },
+    { "pattern": "www.nissodental.school", "custom_domain": true }
+  ],
+  "compatibility_date": "2026-06-01",
+  "assets": {
+    "directory": "public",
+    "binding": "ASSETS",
+    "html_handling": "auto-trailing-slash",
+    // these go through the Worker even though a file could match
+    "run_worker_first": ["/", "/index.html", "/privacy", "/privacy/", "/sitemap.xml", "/robots.txt", "/api/*", "/media/*"]
+  },
+  // `npx wrangler d1 create nisso` prints the id — paste it here
+  "d1_databases": [{ "binding": "DB", "database_name": "nisso", "database_id": "ef479f80-8d4d-4c41-900e-2be376fa3091", "migrations_dir": "migrations" }],
+  // photos and videos uploaded from the admin (`npx wrangler kv namespace create nisso-media`)
+  "kv_namespaces": [{ "binding": "MEDIA", "id": "1333315474c94424b46d4b4e8b716829" }],
+  "vars": {
+    // where order emails go (comma-separated for several) and the sender address
+    "MAIL_TO": "nisso.dental.school@gmail.com",
+    "MAIL_FROM": "zayavky@nissodental.school"
+  },
+  // To send email through Cloudflare Email Routing instead of Resend, enable Email Routing
+  // on the domain, verify MAIL_TO as a destination address and uncomment:
+  "send_email": [{ "name": "EMAIL", "destination_address": "nisso.dental.school@gmail.com" }],
+  // deploy id, used to version links to static files (see stamp() in worker.js)
+  "version_metadata": { "binding": "CF_VERSION_METADATA" },
+  "observability": { "enabled": true }
+  // Secrets (npx wrangler secret put NAME): ADMIN_PASSWORD, SESSION_SECRET,
+  // TELEGRAM_BOT_TOKEN, TELEGRAM_CHAT_ID, RESEND_API_KEY (optional)
+}

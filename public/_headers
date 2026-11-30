@@ -1,0 +1,14 @@
+# styles, scripts, images, fonts, videos: kept by the browser for a year.
+# The page links to them with ?v=<deploy id>, so every deploy is picked up at once.
+# Files linked from styles.css (fonts, a few svg) have no ?v: when replacing one, give it a new name.
+/assets/*
+  Cache-Control: public, max-age=31536000
+/styles.css
+  Cache-Control: public, max-age=31536000
+/main.js
+  Cache-Control: public, max-age=31536000
+
+/admin/*
+  Cache-Control: no-cache
+  X-Robots-Tag: noindex, nofollow
+  X-Frame-Options: DENY

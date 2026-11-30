@@ -27,7 +27,11 @@
   const easeOut = (t) => 1 - Math.pow(1 - t, 3);
 
   const body = document.body;
+  const root = document.documentElement;
   const hero = document.querySelector("[data-hero]");
+  // the photo comes from the content (set by the server on the hero section)
+  const heroSrc = (mobile) =>
+    (mobile ? hero?.dataset.heroSrcMobile : hero?.dataset.heroSrc) || (mobile ? "assets/hero-mobile.webp" : "assets/hero.webp");
   const canvas = document.querySelector("[data-hero-canvas]");
   const frameEl = document.querySelector("[data-frame]");
   const loaderEl = document.querySelector(".loader");
@@ -59,6 +63,7 @@
       });
       title.appendChild(w);
     });
+    title.classList.add("is-split"); // until now the CSS keeps the plain title hidden
   }
 
   function splitWords(el) {
@@ -249,7 +254,7 @@ void main() {
   vec3 ray = vec3(0.0, 0.0, -1.0);
   vec4 acc = vec4(0.0);
   vec2 dsum = vec2(0.0);
-  const int N = 4;
+  const int N = SAMPLES;
   for (int i = 0; i < N; i++) {
     for (int j = 0; j < N; j++) {
       vec2 o = vec2(float(i), float(j)) / float(N) - (float(N) - 1.0) / float(N) * 0.5;
@@ -308,12 +313,21 @@ void main() {
 
   let gl = null;
   const G = {};
+  // Browsers without a GPU (software WebGL, also what speed tests like PageSpeed run)
+  // bake the glass at half resolution with fewer samples: it is blurred anyway, and
+  // a full-quality bake there blocks the page for seconds
+  let soft = false;
 
   function initGL() {
     try {
       gl = canvas.getContext("webgl", { antialias: false, premultipliedAlpha: false, preserveDrawingBuffer: false });
     } catch (e) { gl = null; }
     if (!gl) return false;
+    try {
+      const dbg = gl.getExtension("WEBGL_debug_renderer_info");
+      const name = String(gl.getParameter(dbg ? dbg.UNMASKED_RENDERER_WEBGL : gl.RENDERER) || "");
+      soft = /swiftshader|llvmpipe|softpipe|software|basic render/i.test(name);
+    } catch (e) { soft = false; }
 
     const compile = (type, src) => {
       const sh = gl.createShader(type);
@@ -339,7 +353,7 @@ void main() {
     };
     try {
       G.blur = program(BLUR_FRAG);
-      G.bake = program(BAKE_FRAG);
+      G.bake = program(BAKE_FRAG.replace("SAMPLES", soft ? "2" : "4"));
       G.main = program(MAIN_FRAG);
     } catch (e) {
       console.warn("[hero] shader error, falling back", e);
@@ -440,22 +454,24 @@ void main() {
     gl.uniform2f(G.blur.u.uDir, 0, step / bh);
     gl.drawArrays(gl.TRIANGLES, 0, 6);
 
-    // refraction bake
-    G.refr = makeTarget(w, h, gl.LINEAR);
-    G.disp = makeTarget(w, h, gl.NEAREST);
+    // refraction bake (main pass reads it by uv, so its size is free)
+    const q = soft ? 0.5 : 1;
+    const rw = Math.max(1, Math.round(w * q)), rh = Math.max(1, Math.round(h * q));
+    G.refr = makeTarget(rw, rh, gl.LINEAR);
+    G.disp = makeTarget(rw, rh, gl.NEAREST);
     gl.useProgram(G.bake.p);
     const u = G.bake.u;
     gl.uniform1i(u.uBlur, 0);
-    gl.uniform2f(u.uRes, w, h);
-    gl.uniform1f(u.uScale, scale);
+    gl.uniform2f(u.uRes, rw, rh);
+    gl.uniform1f(u.uScale, scale * q);
     gl.uniform1f(u.uAmount, fx().amount);
     gl.uniform2f(u.uCenter, (w / scale) * 0.5, (h / scale) * 0.5);
     gl.uniform1f(u.uAngle, FX.angle);
     gl.uniform1f(u.uSize, FX.size);
     gl.uniform1f(u.uFrost, fx().frost);
-    gl.viewport(0, 0, w, h);
     gl.bindTexture(gl.TEXTURE_2D, G.blurB.tex);
     gl.bindFramebuffer(gl.FRAMEBUFFER, G.refr.fb);
+    gl.viewport(0, 0, rw, rh);
     gl.uniform1i(u.uMode, 0);
     gl.drawArrays(gl.TRIANGLES, 0, 6);
     gl.bindFramebuffer(gl.FRAMEBUFFER, G.disp.fb);
@@ -525,8 +541,9 @@ void main() {
   const loadImage = (src) =>
     new Promise((res) => {
       const i = new Image();
-      i.decoding = "async";
-      i.onload = () => res(i);
+      // hand the image to WebGL only once it is fully decoded: Safari can otherwise
+      // upload a half-decoded frame on a first (uncached) visit
+      i.onload = () => (i.decode ? i.decode().catch(() => {}) : Promise.resolve()).then(() => res(i));
       i.onerror = () => res(null);
       i.src = src;
     });
@@ -534,7 +551,7 @@ void main() {
   let loaded = 0;
   // the loader waits only for what the first screen needs
   const tasks = [
-    loadImage(isMobile() ? "assets/hero-mobile.webp" : "assets/hero.webp").then((i) => { heroImg = i; }),
+    loadImage(heroSrc(isMobile())).then((i) => { heroImg = i; }),
     document.fonts ? document.fonts.load('400 100px "Averta Demo PE"').catch(() => {}) : Promise.resolve(),
   ];
   tasks.forEach((t) => t.then(() => { loaded++; }));
@@ -1113,30 +1130,48 @@ void main() {
     return f._stickAt + (f._travel ? f._hold : 0) + lift;
   };
   // after opening: the tickets come into view under the folder's tab;
-  // after closing: the program's title does
-  let tariffAnimUntil = 0;
-  let tariffFocus = null;
-  const tariffTick = () => {
-    remeasure();
-    if (tariffFocus) {
-      const f = tariffFocus.closest(".folder");
-      // just under the tab and the clean strip below it (a window's --clip)
-      const goal = cssPx(f, "calc(var(--tab-y) + var(--tab-h) + var(--clip, 0px))") + 16;
-      const want = scrollFor(tariffFocus, goal);
-      const y = window.scrollY;
-      const next = Math.abs(want - y) < 1 ? want : y + (want - y) * 0.14;
-      window.scrollTo(0, next);
-    }
-    if (performance.now() < tariffAnimUntil) requestAnimationFrame(tariffTick);
-    else tariffFocus = null;
-  };
+  // after closing: the program's title does.
+  // The final layout is measured once, up front (panels snapped to their end state
+  // with transitions off), then the panels animate from where they were while the
+  // page glides to that one target in step with them: no re-measuring every frame,
+  // so nothing jumps or flickers on the way.
+  const TARIFF_MS = 650;
+  let tariffGlide = 0;
+  const stopGlide = () => { cancelAnimationFrame(tariffGlide); tariffGlide = 0; };
+  ["wheel", "touchstart", "keydown"].forEach((ev) => window.addEventListener(ev, stopGlide, { passive: true }));
   const tariffToggle = (t, open) => {
-    tariffFocus = open ? t.list : t.btn.closest(".prog").querySelector(".prog__title");
-    toggles.forEach((o) => { if (o !== t && o.btn.getAttribute("aria-expanded") === "true") tariffSet(o, false); });
-    tariffSet(t, open);
-    const running = performance.now() < tariffAnimUntil;
-    tariffAnimUntil = performance.now() + 1100;
-    if (!running) requestAnimationFrame(tariffTick);
+    const focusEl = open ? t.list : t.btn.closest(".prog").querySelector(".prog__title");
+    const others = toggles.filter((o) => o !== t && o.btn.getAttribute("aria-expanded") === "true");
+    const before = [t, ...others].map((o) => [o, o.btn.getAttribute("aria-expanded") === "true"]);
+    const finalState = () => { others.forEach((o) => tariffSet(o, false)); tariffSet(t, open); };
+
+    // 1. the end state, instantly, to measure where everything lands
+    root.classList.add("is-instant");
+    finalState();
+    measureFolders();
+    const f = focusEl.closest(".folder");
+    const goal = cssPx(f, "calc(var(--tab-y) + var(--tab-h) + var(--clip, 0px))") + 16;
+    const want = Math.max(0, scrollFor(focusEl, goal));
+    // 2. back to the start, still instant, then let the transitions run to the end state
+    before.forEach(([o, was]) => tariffSet(o, was));
+    void document.body.offsetHeight;
+    root.classList.remove("is-instant");
+    void document.body.offsetHeight;
+    finalState();
+
+    // 3. the page glides to the target in the same time as the panels
+    stopGlide();
+    const y0 = window.scrollY;
+    const t0 = performance.now();
+    const ms = reduceMotion ? 0 : TARIFF_MS;
+    const step = (now) => {
+      const k = ms ? clamp((now - t0) / ms, 0, 1) : 1;
+      window.scrollTo(0, y0 + (want - y0) * easeInOut(k));
+      if (k < 1) tariffGlide = requestAnimationFrame(step);
+      else tariffGlide = 0;
+    };
+    if (Math.abs(want - y0) > 1) tariffGlide = requestAnimationFrame(step);
+    setTimeout(remeasure, TARIFF_MS + 80); // settle exactly once the panels are done
   };
   // keyboard users keep their place: focus hops to the button that takes over
   toggles.forEach((t) => {
@@ -1174,7 +1209,7 @@ void main() {
       wake();
       if (wasMobile !== geo.mobile) {
         // crossed the breakpoint: swap to the other hero photo
-        loadImage(geo.mobile ? "assets/hero-mobile.webp" : "assets/hero.webp").then((i) => {
+        loadImage(heroSrc(geo.mobile)).then((i) => {
           if (!i) return;
           heroImg = i;
           measureHero();
@@ -1182,5 +1217,164 @@ void main() {
         });
       } else if (gl && heroImg) bake();
     }, 150);
+  });
+})();
+
+// ---------- Order popup: every "Придбати" / "Написати менеджеру" opens it ----------
+(() => {
+  "use strict";
+  const modal = document.querySelector("[data-modal]");
+  if (!modal) return;
+  const root = document.documentElement;
+  const dialog = modal.querySelector(".modal__dialog");
+  const form = modal.querySelector("[data-lead-form]");
+  const submit = form.querySelector(".lead__submit");
+  const formError = form.querySelector("[data-lead-error]");
+  const orderLabel = modal.querySelector("[data-order-label]");
+  const streamsBox = modal.querySelector("[data-lead-streams]");
+  const streamsList = modal.querySelector("[data-lead-streams-list]");
+  const views = {
+    form: modal.querySelector('[data-modal-view="form"]'),
+    thanks: modal.querySelector('[data-modal-view="thanks"]'),
+  };
+  const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+  let opener = null;
+  let busy = false;
+
+  const show = (name) => {
+    for (const [k, v] of Object.entries(views)) v.hidden = k !== name;
+    dialog.classList.toggle("is-thanks", name === "thanks");
+  };
+
+  function open(trigger) {
+    opener = trigger;
+    const program = trigger.dataset.order || "";
+    const price = trigger.dataset.orderPrice || "";
+    form.elements.program.value = program;
+    form.elements.price.value = price;
+    orderLabel.textContent = [program, price].filter(Boolean).join(" · ");
+    orderLabel.hidden = !program;
+    // the program's upcoming streams as radios, the nearest one chosen
+    const streams = (trigger.dataset.orderStreams || "").split("|").filter(Boolean);
+    streamsList.textContent = "";
+    streams.forEach((label, i) => {
+      const row = document.createElement("label");
+      row.className = "radio";
+      const input = Object.assign(document.createElement("input"), { type: "radio", name: "stream", value: label, checked: i === 0 });
+      const mark = document.createElement("span");
+      mark.className = "radio__mark";
+      row.append(input, mark, label);
+      streamsList.append(row);
+    });
+    streamsBox.hidden = !streams.length;
+    show("form");
+    modal.hidden = false;
+    root.classList.add("is-modal");
+    requestAnimationFrame(() => requestAnimationFrame(() => modal.classList.add("is-open")));
+    setTimeout(() => (window.matchMedia("(hover: hover)").matches ? form.elements.name : dialog).focus({ preventScroll: true }), 60);
+  }
+
+  function close() {
+    if (modal.hidden || busy) return;
+    modal.classList.remove("is-open");
+    root.classList.remove("is-modal");
+    dialog.style.transform = "";
+    setTimeout(() => {
+      modal.hidden = true;
+      if (!views.thanks.hidden) { form.reset(); submit.classList.remove("is-loading", "is-success"); }
+      show("form");
+    }, 600);
+    opener?.focus({ preventScroll: true });
+  }
+
+  // phones: the sheet follows a finger dragged down from its top and closes past a point
+  {
+    let y0 = null, dy = 0;
+    dialog.addEventListener("touchstart", (e) => {
+      if (window.innerWidth >= 768 || dialog.scrollTop > 0 || busy) return;
+      y0 = e.touches[0].clientY; dy = 0;
+    }, { passive: true });
+    dialog.addEventListener("touchmove", (e) => {
+      if (y0 === null) return;
+      dy = Math.max(0, e.touches[0].clientY - y0);
+      if (dy > 0) { modal.classList.add("is-dragging"); dialog.style.transform = `translateY(${dy}px)`; }
+    }, { passive: true });
+    dialog.addEventListener("touchend", () => {
+      if (y0 === null) return;
+      modal.classList.remove("is-dragging");
+      if (dy > Math.min(140, dialog.offsetHeight * 0.25)) close();
+      else dialog.style.transform = "";
+      y0 = null;
+    });
+  }
+
+  document.addEventListener("click", (e) => {
+    const t = e.target.closest("[data-order]");
+    if (t) { e.preventDefault(); open(t); return; }
+    if (e.target.closest("[data-modal-close]")) close();
+  });
+
+  document.addEventListener("keydown", (e) => {
+    if (modal.hidden) return;
+    if (e.key === "Escape") close();
+    if (e.key !== "Tab") return;
+    // keep the focus inside the popup
+    const items = [...dialog.querySelectorAll("button, a[href], input:not([type=hidden]):not([tabindex='-1'])")].filter((el) => el.offsetParent);
+    const first = items[0], last = items[items.length - 1];
+    if (e.shiftKey && document.activeElement === first) { e.preventDefault(); last.focus(); }
+    else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus(); }
+  });
+
+  // ----- validation -----
+  const RULES = {
+    name: (v) => (v.length >= 2 ? "" : "Вкажіть ім’я"),
+    telegram: (v) =>
+      /^@?[A-Za-z0-9_]{4,32}$/.test(v.replace(/^(https?:\/\/)?(t\.me|telegram\.me)\//i, "")) || /^\+?[\d\s()-]{9,20}$/.test(v)
+        ? ""
+        : "Вкажіть нікнейм (@username) або номер телефону",
+    email: (v) => (/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(v) ? "" : "Перевірте email"),
+  };
+  const check = (input) => {
+    const msg = RULES[input.name]?.(input.value.trim()) || "";
+    input.closest(".field").classList.toggle("is-invalid", !!msg);
+    input.closest(".field").querySelector("[data-field-error]").textContent = msg;
+    return !msg;
+  };
+  for (const name of Object.keys(RULES)) {
+    const input = form.elements[name];
+    input.addEventListener("blur", () => input.value && check(input));
+    input.addEventListener("input", () => input.closest(".field").classList.contains("is-invalid") && check(input));
+  }
+
+  form.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    if (busy) return;
+    formError.textContent = "";
+    const bad = Object.keys(RULES).map((n) => form.elements[n]).filter((i) => !check(i));
+    if (bad.length) { bad[0].focus(); return; }
+
+    busy = true;
+    submit.classList.add("is-loading");
+    submit.disabled = true;
+    const data = Object.fromEntries(new FormData(form));
+    try {
+      const [res] = await Promise.all([
+        fetch("/api/lead", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(data) }),
+        wait(700), // the loader is seen even on a fast connection
+      ]);
+      const out = await res.json().catch(() => ({}));
+      if (!res.ok || !out.ok) throw new Error(out.error || "Не вдалося надіслати заявку");
+      submit.classList.remove("is-loading");
+      submit.classList.add("is-success");
+      await wait(1000);
+      show("thanks");
+      views.thanks.querySelector("button").focus({ preventScroll: true });
+    } catch (err) {
+      submit.classList.remove("is-loading");
+      formError.textContent = navigator.onLine === false ? "Немає з’єднання з інтернетом. Спробуйте ще раз." : `${err.message}. Спробуйте ще раз або напишіть нам в Instagram.`;
+    } finally {
+      busy = false;
+      submit.disabled = false;
+    }
   });
 })();

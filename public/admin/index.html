@@ -1,0 +1,59 @@
+<!doctype html>
+<html lang="uk">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="robots" content="noindex, nofollow" />
+  <title>Адмінка — Nisso</title>
+  <link rel="icon" href="/assets/favicon.svg" type="image/svg+xml" />
+  <link rel="preload" href="/assets/fonts/averta.woff2" as="font" type="font/woff2" crossorigin />
+  <link rel="stylesheet" href="/admin/admin.css" />
+</head>
+<body>
+  <!-- вхід -->
+  <section class="login" data-login hidden>
+    <form class="login__box" data-login-form>
+      <span class="logo" aria-label="Nisso"></span>
+      <h1 class="login__title">Адмінка сайту</h1>
+      <label class="fld">
+        <span class="fld__label">Пароль</span>
+        <input class="fld__input" type="password" name="password" autocomplete="current-password" required autofocus />
+      </label>
+      <p class="login__error" data-login-error role="alert"></p>
+      <button class="pill pill--dark" type="submit">Увійти</button>
+    </form>
+  </section>
+
+  <!-- редактор -->
+  <div class="app" data-app hidden>
+    <aside class="side">
+      <a class="side__logo" href="/" target="_blank" rel="noopener" aria-label="Відкрити сайт"><span class="logo"></span></a>
+      <nav class="side__nav" data-nav></nav>
+      <div class="side__foot">
+        <button class="link" type="button" data-logout>Вийти</button>
+      </div>
+    </aside>
+
+    <main class="main">
+      <header class="bar">
+        <button class="bar__menu" type="button" data-menu aria-label="Меню"><span></span><span></span></button>
+        <h1 class="bar__title" data-title></h1>
+        <p class="bar__status" data-status></p>
+        <div class="bar__actions" data-actions>
+          <button class="pill" type="button" data-preview>Переглянути</button>
+          <button class="pill pill--dark" type="button" data-save disabled>Зберегти</button>
+        </div>
+      </header>
+      <div class="view" data-view></div>
+    </main>
+  </div>
+
+  <div class="toast" data-toast role="status" aria-live="polite"></div>
+
+  <form data-preview-form method="post" action="/api/admin/preview" target="_blank" hidden>
+    <input type="hidden" name="content" />
+  </form>
+
+  <script src="/admin/admin.js" defer></script>
+</body>
+</html>

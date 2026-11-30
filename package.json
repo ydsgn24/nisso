@@ -1,0 +1,12 @@
+{
+  "name": "nisso",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "wrangler d1 migrations apply nisso --local && wrangler dev",
+    "deploy": "wrangler d1 migrations apply nisso --remote && wrangler deploy"
+  },
+  "devDependencies": {
+    "wrangler": "^4.40.0"
+  }
+}
